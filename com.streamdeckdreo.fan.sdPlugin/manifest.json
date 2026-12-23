@@ -1,0 +1,40 @@
+{
+  "UUID": "com.streamdeckdreo.fan",
+  "Name": "Dreo Fan",
+  "Author": "Stream Deck Dreo contributors",
+  "Version": "1.0.0.0",
+  "Description": "Build custom buttons for a Dreo fan using Dreo Cloud.",
+  "Category": "Dreo Fan",
+  "CategoryIcon": "fan",
+  "Icon": "fan",
+  "CodePath": "main.js",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.6"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24"
+  },
+  "Actions": [
+    {
+      "UUID": "com.streamdeckdreo.fan.custom",
+      "Name": "Custom Control",
+      "Icon": "fan",
+      "Tooltip": "Choose a speed, mode, angle, swing pattern or light setting.",
+      "Controllers": ["Keypad"],
+      "States": [
+        {
+          "Image": "fan",
+          "TitleAlignment": "bottom"
+        }
+      ],
+      "PropertyInspectorPath": "editor.html"
+    }
+  ]
+}

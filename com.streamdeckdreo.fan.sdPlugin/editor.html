@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><title>Dreo Fan · Custom Control</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      color: #eee;
+      background: #2d2d2d;
+      font:
+        12px "Segoe UI",
+        sans-serif;
+      margin: 5px 10px 16px;
+      color-scheme: dark;
+    }
+    header,
+    footer,
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    header,
+    footer {
+      margin: 7px 0;
+    }
+    b {
+      flex: 1;
+      color: #8ee7d6;
+    }
+    button,
+    input,
+    select {
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 5px 7px;
+      color: #fff;
+      background: #414141;
+      font: inherit;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #515151;
+    }
+    button:focus,
+    input:focus,
+    select:focus {
+      outline: 1px solid #78dfc8;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    #save {
+      background: #87e2cf;
+      color: #12322b;
+      font-weight: 600;
+      flex: 1;
+    }
+    details {
+      border-top: 1px solid #484848;
+      padding-bottom: 4px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      padding: 7px 0;
+      color: #eee;
+    }
+    .line {
+      margin: 4px 0;
+    }
+    .line span {
+      width: 32%;
+      overflow-wrap: anywhere;
+    }
+    .line input,
+    .line select {
+      flex: 1;
+      width: 35%;
+    }
+    input[type="color"] {
+      height: 28px;
+      padding: 1px;
+    }
+    input::placeholder {
+      color: #bbb;
+    }
+    p {
+      color: #c8c8c8;
+      line-height: 1.4;
+      margin: 6px 0;
+    }
+    #msg {
+      color: #96e7d6;
+    }
+    #msg.bad {
+      color: #ffbd86;
+    }
+    footer {
+      position: sticky;
+      bottom: 0;
+      background: #2d2d2d;
+      padding: 5px 0;
+    }
+    #read {
+      margin: 4px 0;
+    }
+  </style>
+  <header>
+    <b id="model">Dreo Fan</b><button id="setup">Connect</button
+    ><button id="refresh">Refresh</button>
+  </header>
+  <p id="hint">Looking for your fan…</p>
+  <div id="capture" hidden>
+    <div class="line">
+      <button id="snap">Save current fan to key</button
+      ><button id="undo" hidden>Undo</button>
+    </div>
+    <p>
+      <label><input type="checkbox" id="only" /> Direction only</label>
+    </p>
+    <p id="scope">
+      Replaces this key’s settings, including power, airflow and lighting.
+    </p>
+    <p id="notice" role="status"></p>
+  </div>
+  <form id="fields"></form>
+  <p id="msg" role="status"></p>
+  <footer>
+    <button id="reset">Reset key</button
+    ><button id="save" disabled>Save key</button>
+  </footer>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let socket,
+      context,
+      action,
+      settings,
+      info,
+      linked = false,
+      controls = {};
+    function send(event, payload) {
+      socket.send(JSON.stringify({ event, action, context, payload }));
+    }
+    function ask(cmd) {
+      send("sendToPlugin", { cmd });
+    }
+    function say(s, bad = false) {
+      $("msg").textContent = s;
+      $("msg").className = bad ? "bad" : "";
+    }
+    function describe() {
+      $("hint").textContent = linked
+        ? "Blank fields stay unchanged. Select fixed for a stationary direction."
+        : "Preview only. Connect your fan, then click Refresh to load its modes and angle limits.";
+      $("model").textContent = linked ? info.model : "Dreo Fan";
+      $("setup").textContent = linked ? "Account" : "Connect";
+      $("save").disabled = !linked;
+      $("capture").hidden = !linked;
+    }
+    function note() {
+      if (settings.custom)
+        say(
+          "Custom key saved · " +
+            Object.keys(settings.custom)
+              .map((k) => info.rows[k]?.title || k)
+              .join(", "),
+        );
+      else say("Choose at least one setting.");
+    }
+    function draw(values) {
+      const fields = $("fields");
+      fields.replaceChildren();
+      controls = {};
+      const groups = {};
+      for (const [k, r] of Object.entries(info.rows)) {
+        let box = groups[r.section];
+        if (!box) {
+          box = groups[r.section] = document.createElement("details");
+          box.open = ["Airflow", "Direction"].includes(r.section);
+          const summary = document.createElement("summary");
+          summary.textContent = r.section;
+          box.append(summary);
+          fields.append(box);
+        }
+        const row = document.createElement("label");
+        row.className = "line";
+        const caption = document.createElement("span");
+        caption.textContent = r.title;
+        row.append(caption);
+        let input = document.createElement("input");
+        if (r.choices?.length || k === "speed") {
+          input = document.createElement("select");
+          input.add(new Option("Unchanged", ""));
+          if (k === "speed") {
+            for (let i = r.limits[0]; i <= r.limits[1]; i++)
+              input.add(new Option(i, i));
+            input.add(new Option("Increase by 1", "+1"));
+            input.add(new Option("Decrease by 1", "-1"));
+          } else for (const opt of r.choices) input.add(new Option(opt, opt));
+        } else if (r.limits) {
+          input.type = "number";
+          input.min = r.limits[0];
+          input.max = r.limits[1];
+          input.step = r.step;
+          input.placeholder =
+            input.min + " to " + input.max + " · step " + r.step;
+        } else if (k === "atmcolor") {
+          input.type = "color";
+          const enabled = document.createElement("input");
+          enabled.type = "checkbox";
+          enabled.checked = !!values[k];
+          enabled.style.cssText = "flex:none;width:auto";
+          input.enabled = enabled;
+          row.append(enabled);
+          input.oninput = () => (enabled.checked = true);
+        } else input.placeholder = "Exact Dreo value";
+        if (values[k] !== undefined) {
+          input.value = values[k];
+          box.open = true;
+        }
+        input.id = "field-" + k;
+        controls[k] = input;
+        row.append(input);
+        box.append(row);
+      }
+      if (groups.Direction && (controls.H || controls.V)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.id = "read";
+        btn.textContent = "Read angles from fan";
+        btn.disabled = !linked;
+        btn.onclick = () => {
+          say("Reading fan…");
+          ask("position");
+        };
+        groups.Direction.append(btn);
+      }
+    }
+    $("fields").onsubmit = (e) => e.preventDefault();
+    $("fields").oninput = () => say("Unsaved changes · click Save key.");
+    $("save").onclick = () => {
+      if (!linked || !$("fields").reportValidity()) return;
+      const custom = {};
+      for (const [k, c] of Object.entries(controls)) {
+        if (c.enabled && !c.enabled.checked) continue;
+        if (c.value.trim() !== "") custom[k] = c.value.trim();
+      }
+      if (!Object.keys(custom).length)
+        return say("Choose a setting or reset the key.", true);
+      for (const [i, pair] of ["LR", "DU"].entries()) {
+        const [a, b] = pair;
+        if (
+          a in custom &&
+          b in custom &&
+          Number(custom[b]) - Number(custom[a]) < info.spacing[i]
+        )
+          return say(
+            "Increase the swing range to at least " + info.spacing[i] + "°.",
+            true,
+          );
+      }
+      settings = { ...settings, custom };
+      send("setSettings", settings);
+      note();
+    };
+    $("reset").onclick = () => {
+      delete settings.custom;
+      send("setSettings", settings);
+      draw({});
+      note();
+    };
+    $("setup").onclick = () => {
+      ask("setup");
+      say("Finish setup in the Dreo window, then click Refresh.");
+    };
+    $("refresh").onclick = () => ask("describe");
+    let previous;
+    $("only").onchange = () => {
+      $("scope").textContent = $("only").checked
+        ? "Replaces this key with the current aim and swing settings only."
+        : "Replaces this key’s settings, including power, airflow and lighting.";
+    };
+    $("snap").onclick = () => {
+      $("notice").textContent = "Reading fan…";
+      $("snap").disabled = true;
+      $("fields").inert = true;
+      $("save").disabled = $("reset").disabled = $("undo").disabled = true;
+      ask($("only").checked ? "direction" : "snapshot");
+    };
+    $("undo").onclick = () => {
+      settings = previous;
+      send("setSettings", settings);
+      draw(settings.custom || {});
+      note();
+      $("undo").hidden = true;
+      $("notice").textContent = "Previous settings restored.";
+    };
+    window.connectElgatoStreamDeckSocket = (
+      port,
+      uuid,
+      register,
+      app,
+      json,
+    ) => {
+      const a = JSON.parse(json);
+      context = uuid;
+      action = a.action;
+      settings = a.payload.settings || {};
+      socket = new WebSocket("ws://127.0.0.1:" + port);
+      socket.onopen = () => {
+        socket.send(JSON.stringify({ event: register, uuid }));
+        ask("describe");
+      };
+      socket.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.event !== "sendToPropertyInspector") return;
+        const p = m.payload;
+        if (p.captured || p.error) {
+          $("snap").disabled =
+            $("fields").inert =
+            $("reset").disabled =
+            $("undo").disabled =
+              false;
+          $("save").disabled = !linked;
+          if (p.error)
+            $("notice").textContent =
+              "Could not read fan settings. The key was not changed.";
+        }
+        if (p.captured) {
+          previous = { ...settings };
+          settings = { ...settings, custom: p.captured };
+          send("setSettings", settings);
+          draw(p.captured);
+          note();
+          $("undo").hidden = false;
+          $("notice").textContent =
+            "Saved to this key. Press it to recall these settings.";
+          return;
+        }
+        if (p.error)
+          return say(
+            "Could not read the fan. Check the connection and sign in again.",
+            true,
+          );
+        if (p.pos) {
+          for (const [k, v] of Object.entries(p.pos))
+            if (controls[k]) controls[k].value = v;
+          say("Angles copied. Save to use them.");
+          return;
+        }
+        info = p.info;
+        linked = p.linked;
+        describe();
+        draw(settings.custom || {});
+        note();
+      };
+    };
+  </script>
+</html>
